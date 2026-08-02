@@ -42,6 +42,8 @@ void makeNtuplesAK4GhostMatching(TString inputFile, TString outputFile, TString 
         {"jet_energy", "float"},
         {"jet_mass", "float"},
         {"jet_nparticles", "int"},
+        {"jet_label", "int"},
+        {"jet_upsilon_label", "int"},
         
         // Ghost Matching related branches (renamed from ghost_ to jet_)
         {"jet_nBHadron", "int"},
@@ -60,6 +62,12 @@ void makeNtuplesAK4GhostMatching(TString inputFile, TString outputFile, TString 
         {"jet_nDParton", "int"},
         {"jet_nDbarParton", "int"},
         {"jet_nGParton", "int"},
+        {"jet_nUpsilon", "int"},
+        {"jet_nUpsilonDaughterGluon", "int"},
+        {"jet_nCompleteUpsilon3g", "int"},
+        {"jet_nPartialUpsilon3g", "int"},
+        {"jet_isCompleteUpsilon3g", "int"},
+        {"jet_isPartialUpsilon3g", "int"},
         
         {"jet_hadronFlavor", "int"}, 
         {"jet_partonFlavor", "int"}, 
@@ -76,6 +84,18 @@ void makeNtuplesAK4GhostMatching(TString inputFile, TString outputFile, TString 
         {"aux_genhadron_phi", "vector<float>"},
         {"aux_genhadron_mass", "vector<float>"},
         {"aux_genhadron_pid", "vector<int>"},
+
+        {"aux_genupsilon_pt", "vector<float>"},
+        {"aux_genupsilon_eta", "vector<float>"},
+        {"aux_genupsilon_phi", "vector<float>"},
+        {"aux_genupsilon_mass", "vector<float>"},
+        {"aux_genupsilon_pid", "vector<int>"},
+
+        {"aux_genupsilon_daughter_gluon_pt", "vector<float>"},
+        {"aux_genupsilon_daughter_gluon_eta", "vector<float>"},
+        {"aux_genupsilon_daughter_gluon_phi", "vector<float>"},
+        {"aux_genupsilon_daughter_gluon_mass", "vector<float>"},
+        {"aux_genupsilon_daughter_gluon_pid", "vector<int>"},
     };
     
     EventData data(branchList);
@@ -158,6 +178,10 @@ void makeNtuplesAK4GhostMatching(TString inputFile, TString outputFile, TString 
                           << " (" << ghostContent.hadronFlavor << ")" << std::endl;
                 std::cerr << ">> Ghost parton flavor: " << ghostContent.partonFlavorLabel 
                           << " (" << ghostContent.partonFlavor << ")" << std::endl;
+                std::cerr << ">> Matched Upsilon: " << ghostContent.nUpsilon
+                          << ", daughter gluons: " << ghostContent.nUpsilonDaughterGluon
+                          << ", complete: " << ghostContent.nCompleteUpsilon3g
+                          << ", partial: " << ghostContent.nPartialUpsilon3g << std::endl;
                 
                 // Print debug information about ghost matching quality
                 if (ghostContent.hasValidGhostJet) {
@@ -214,6 +238,22 @@ void makeNtuplesAK4GhostMatching(TString inputFile, TString outputFile, TString 
             data.floatVars["jet_phi"] = jet->Phi;
             data.floatVars["jet_energy"] = jet->P4().E();
             data.floatVars["jet_mass"] = jet->Mass;
+
+            // Special labels for Upsilon->ggg AK4 jets. Keep the original
+            // ghost parton flavor as fallback for ordinary jets.
+            //   26: a jet containing a matched Upsilon and all 3 daughter gluons
+            //   27: a jet containing a matched Upsilon and only a subset of daughters
+            int jetLabel = ghostContent.partonFlavor;
+            int upsilonLabel = 0;
+            if (ghostContent.nCompleteUpsilon3g > 0) {
+                jetLabel = 26;
+                upsilonLabel = 1;
+            } else if (ghostContent.nPartialUpsilon3g > 0) {
+                jetLabel = 27;
+                upsilonLabel = 2;
+            }
+            data.intVars["jet_label"] = jetLabel;
+            data.intVars["jet_upsilon_label"] = upsilonLabel;
             
             // Fill ghost matching information (renamed from ghost_ to jet_)
             data.intVars["jet_nBHadron"] = ghostContent.nBHadron;
@@ -232,6 +272,12 @@ void makeNtuplesAK4GhostMatching(TString inputFile, TString outputFile, TString 
             data.intVars["jet_nDParton"] = ghostContent.nDParton;
             data.intVars["jet_nDbarParton"] = ghostContent.nDbarParton;
             data.intVars["jet_nGParton"] = ghostContent.nGParton;
+            data.intVars["jet_nUpsilon"] = ghostContent.nUpsilon;
+            data.intVars["jet_nUpsilonDaughterGluon"] = ghostContent.nUpsilonDaughterGluon;
+            data.intVars["jet_nCompleteUpsilon3g"] = ghostContent.nCompleteUpsilon3g;
+            data.intVars["jet_nPartialUpsilon3g"] = ghostContent.nPartialUpsilon3g;
+            data.intVars["jet_isCompleteUpsilon3g"] = (ghostContent.nCompleteUpsilon3g > 0);
+            data.intVars["jet_isPartialUpsilon3g"] = (ghostContent.nPartialUpsilon3g > 0);
             data.intVars["jet_hadronFlavor"] = ghostContent.hadronFlavor;
             data.intVars["jet_partonFlavor"] = ghostContent.partonFlavor;
 
@@ -299,6 +345,22 @@ void makeNtuplesAK4GhostMatching(TString inputFile, TString outputFile, TString 
                 data.vfloatVars.at("aux_genhadron_mass")->push_back(part->Mass);
                 data.vintVars.at("aux_genhadron_pid")->push_back(part->PID);
             };
+
+            auto fillAuxUpsilonVars = [](EventData& data, const auto& part) {
+                data.vfloatVars.at("aux_genupsilon_pt")->push_back(part->PT);
+                data.vfloatVars.at("aux_genupsilon_eta")->push_back(part->Eta);
+                data.vfloatVars.at("aux_genupsilon_phi")->push_back(part->Phi);
+                data.vfloatVars.at("aux_genupsilon_mass")->push_back(part->Mass);
+                data.vintVars.at("aux_genupsilon_pid")->push_back(part->PID);
+            };
+
+            auto fillAuxUpsilonDaughterGluonVars = [](EventData& data, const auto& part) {
+                data.vfloatVars.at("aux_genupsilon_daughter_gluon_pt")->push_back(part->PT);
+                data.vfloatVars.at("aux_genupsilon_daughter_gluon_eta")->push_back(part->Eta);
+                data.vfloatVars.at("aux_genupsilon_daughter_gluon_phi")->push_back(part->Phi);
+                data.vfloatVars.at("aux_genupsilon_daughter_gluon_mass")->push_back(part->Mass);
+                data.vintVars.at("aux_genupsilon_daughter_gluon_pid")->push_back(part->PID);
+            };
             
             // Fill auxiliary gen particle information based on flavor
             // Get particles that determine parton flavor label
@@ -311,6 +373,13 @@ void makeNtuplesAK4GhostMatching(TString inputFile, TString outputFile, TString 
             auto hadronFlavorParticles = ghostMatch.getHadronFlavorParticles(ghostContent);
             for (const auto& part : hadronFlavorParticles) {
                 fillAuxHadronVars(data, part);
+            }
+
+            for (const auto& part : ghostContent.matchedUpsilons) {
+                fillAuxUpsilonVars(data, part);
+            }
+            for (const auto& part : ghostContent.matchedUpsilonDaughterGluons) {
+                fillAuxUpsilonDaughterGluonVars(data, part);
             }
 
             tree->Fill();

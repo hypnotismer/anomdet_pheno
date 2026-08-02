@@ -25,7 +25,9 @@ public:
     GHOST_BHADRON = 1,
     GHOST_CHADRON = 2,
     GHOST_LEPTON = 3,
-    GHOST_PARTON = 4
+    GHOST_PARTON = 4,
+    GHOST_UPSILON = 5,
+    GHOST_UPSILON_GLUON = 6
   };
   
   // Result storage structure
@@ -43,6 +45,12 @@ public:
     int nUParton, nUbarParton;
     int nDParton, nDbarParton;
     int nGParton;
+
+    // Upsilon(1S)->ggg truth matching.
+    int nUpsilon;
+    int nUpsilonDaughterGluon;
+    int nCompleteUpsilon3g;
+    int nPartialUpsilon3g;
     
     // Flavor labels
     std::string hadronFlavorLabel;
@@ -57,6 +65,8 @@ public:
     std::vector<const GenParticle*> matchedCHadrons;
     std::vector<const GenParticle*> matchedLeptons;
     std::vector<const GenParticle*> matchedPartons;
+    std::vector<const GenParticle*> matchedUpsilons;
+    std::vector<const GenParticle*> matchedUpsilonDaughterGluons;
     
     // Debug info for ghost matching validation
     fastjet::PseudoJet ghostMatchedJet;
@@ -93,6 +103,10 @@ public:
       nUParton(0), nUbarParton(0),
       nDParton(0), nDbarParton(0),
       nGParton(0),
+      nUpsilon(0),
+      nUpsilonDaughterGluon(0),
+      nCompleteUpsilon3g(0),
+      nPartialUpsilon3g(0),
       hadronFlavorLabel("light"),
       partonFlavorLabel("Invalid"),
       hadronFlavor(0),
@@ -125,9 +139,18 @@ public:
     // Identify partons
     std::vector<const GenParticle*> partons;
     identifyPartons(genParticles, partons);
+
+    // Identify final Upsilon(1S) copies before decay.
+    std::vector<const GenParticle*> upsilons;
+    identifyUpsilons(genParticles, upsilons);
+
+    // Daughter gluons from Upsilon->ggg have status=91 in Delphes
+    std::vector<const GenParticle*> upsilonDaughterGluons;
+    identifyUpsilonDaughterGluons(upsilons, upsilonDaughterGluons);
     
     // Perform ghost matching for all jets at once
-    return performGhostMatching(jets, bHadrons, cHadrons, leptons, partons);
+    return performGhostMatching(
+      jets, bHadrons, cHadrons, leptons, partons, upsilons, upsilonDaughterGluons);
   }
   
   // Processing for single jet
@@ -451,6 +474,76 @@ private:
     }
   }
   
+  // Identify final Upsilon(1S) copies before decay.
+  void identifyUpsilons(const std::vector<GenParticle*>& genParticles,
+                        std::vector<const GenParticle*>& upsilons) {
+    for (const GenParticle* particle : genParticles) {
+      if (!particle || particle->PT <= 0) continue;
+      if (std::abs(particle->PID) != 553) continue;
+
+      const GenParticle* finalUpsilon = getFinalState(particle);
+      if (!finalUpsilon || finalUpsilon != particle) continue;
+
+      const auto daughters = getUpsilonDaughterGluons(finalUpsilon);
+      if (daughters.size() == 3 &&
+          std::find(upsilons.begin(), upsilons.end(), finalUpsilon) == upsilons.end()) {
+        upsilons.push_back(finalUpsilon);
+      }
+    }
+  }
+
+  std::vector<const GenParticle*> getUpsilonDaughterGluons(const GenParticle* upsilon) const {
+    std::vector<const GenParticle*> daughters;
+    if (!upsilon || upsilon->D1 < 0 || upsilon->D2 < upsilon->D1) return daughters;
+
+    for (int idau = upsilon->D1; idau <= upsilon->D2; ++idau) {
+      if (idau >= 0 && idau < branchParticle_->GetEntriesFast()) {
+        const GenParticle* daughter = (GenParticle*)branchParticle_->At(idau);
+        if (daughter && daughter->PID == 21 && daughter->PT > 0) {
+          daughters.push_back(daughter);
+        }
+      }
+    }
+    return daughters;
+  }
+
+  void identifyUpsilonDaughterGluons(
+      const std::vector<const GenParticle*>& upsilons,
+      std::vector<const GenParticle*>& upsilonDaughterGluons) {
+    for (const GenParticle* upsilon : upsilons) {
+      const auto daughters = getUpsilonDaughterGluons(upsilon);
+      for (const GenParticle* daughter : daughters) {
+        if (!containsParticle(upsilonDaughterGluons, daughter)) {
+          upsilonDaughterGluons.push_back(daughter);
+        }
+      }
+    }
+  }
+
+  bool containsParticle(const std::vector<const GenParticle*>& particles,
+                        const GenParticle* target) const {
+    return std::find(particles.begin(), particles.end(), target) != particles.end();
+  }
+
+  void evaluateUpsilonCompleteness(JetGhostContent& content) {
+    for (const GenParticle* upsilon : content.matchedUpsilons) {
+      const auto daughters = getUpsilonDaughterGluons(upsilon);
+      int matchedDaughters = 0;
+      for (const GenParticle* daughter : daughters) {
+        if (containsParticle(content.matchedUpsilonDaughterGluons, daughter)) {
+          matchedDaughters++;
+        }
+      }
+
+      content.nUpsilonDaughterGluon += matchedDaughters;
+      if (daughters.size() == 3 && matchedDaughters == 3) {
+        content.nCompleteUpsilon3g++;
+      } else if (matchedDaughters > 0) {
+        content.nPartialUpsilon3g++;
+      }
+    }
+  }
+
   // Sort particles by PT (descending)
   template <typename T>
   std::vector<T> sortByPT(const std::vector<T>& particles) {
@@ -467,7 +560,9 @@ private:
       const std::vector<const GenParticle*>& bHadrons,
       const std::vector<const GenParticle*>& cHadrons,
       const std::vector<const GenParticle*>& leptons,
-      const std::vector<const GenParticle*>& partons) {
+      const std::vector<const GenParticle*>& partons,
+      const std::vector<const GenParticle*>& upsilons,
+      const std::vector<const GenParticle*>& upsilonDaughterGluons) {
       
       std::vector<JetGhostContent> results(jets.size());
       
@@ -530,6 +625,24 @@ private:
         inputs.push_back(ghost);
       }
       
+      // Add final Upsilon(1S) copies as ghost particles.
+      for (size_t i = 0; i < upsilons.size(); ++i) {
+        const GenParticle* upsilon = upsilons[i];
+        fastjet::PseudoJet ghost(upsilon->Px, upsilon->Py, upsilon->Pz, upsilon->E);
+        ghost *= ghostRescaling_;
+        ghost.set_user_index(-GHOST_UPSILON * 10000 - i);
+        inputs.push_back(ghost);
+      }
+
+      // Add Upsilon daughter gluons as dedicated ghost particles.
+      for (size_t i = 0; i < upsilonDaughterGluons.size(); ++i) {
+        const GenParticle* gluon = upsilonDaughterGluons[i];
+        fastjet::PseudoJet ghost(gluon->Px, gluon->Py, gluon->Pz, gluon->E);
+        ghost *= ghostRescaling_;
+        ghost.set_user_index(-GHOST_UPSILON_GLUON * 10000 - i);
+        inputs.push_back(ghost);
+      }
+
       // 2. Perform jet clustering
       fastjet::JetDefinition jetDef(fastjet::antikt_algorithm, jetR_);
       fastjet::ClusterSequence cs(inputs, jetDef);
@@ -644,8 +757,31 @@ private:
                   break;
               }
             }
+            // Handle Upsilon(1S) ghosts
+            else if (ghostType == GHOST_UPSILON && ghostIndex < (int)upsilons.size()) {
+              const GenParticle* upsilon = upsilons[ghostIndex];
+              content.nUpsilon++;
+              content.matchedUpsilons.push_back(upsilon);
+
+              double dr = deltaR(matchedJet->eta(), matchedJet->phi(), upsilon->Eta, upsilon->Phi);
+              content.particleDistances.emplace_back(upsilon, dr, "Upsilon");
+            }
+            // Handle Upsilon daughter gluons
+            else if (ghostType == GHOST_UPSILON_GLUON &&
+                     ghostIndex < (int)upsilonDaughterGluons.size()) {
+              const GenParticle* gluon = upsilonDaughterGluons[ghostIndex];
+              if (!containsParticle(content.matchedUpsilonDaughterGluons, gluon)) {
+                content.matchedUpsilonDaughterGluons.push_back(gluon);
+              }
+
+              double dr = deltaR(matchedJet->eta(), matchedJet->phi(), gluon->Eta, gluon->Phi);
+              content.particleDistances.emplace_back(gluon, dr, "Upsilon-Gluon");
+            }
           }
           
+          // Count how many daughter gluons of each matched Upsilon are also in this jet.
+          evaluateUpsilonCompleteness(content);
+
           // Sort particle distances by deltaR
           std::sort(content.particleDistances.begin(), content.particleDistances.end());
           

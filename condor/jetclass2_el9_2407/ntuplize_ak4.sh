@@ -25,8 +25,10 @@ if [[ $MACHINE == "ihepel9" ]]; then
     OUTPUT_PATH=/publicfs/cms/user/$USER/condor_output
     DELPHES_PATH=/publicfs/cms/user/licq/utils/Delphes-3.5.0
     LOAD_ENV_PATH=/publicfs/cms/user/licq/pheno/anomdet/gen/condor/load_custom_el9_env.sh
-    NTUPLIZER_FILE_PATH=/publicfs/cms/user/licq/pheno/anomdet/gen/delphes_ana_el9/$SCRIPT_NAME # from JC2 offical macros
+    NTUPLIZER_BASE_PATH=/publicfs/cms/user/licq/pheno/anomdet/gen/delphes_ana_el9 # from JC2 offical macros
 fi
+# Local overlay on top of licq delphes_ana_el9 (patched .C/.h only)
+LOCAL_NTUPLE_PATCH="$DIR/../../delphes_ana_el9"
 DELPHES_CARD=delphes_card_CMS_JetClassII_onlyJet.tcl
 
 ## load environment
@@ -71,8 +73,28 @@ if [[ "$REDO_DELPHES" == "1" ]]; then
     $DELPHES_PATH/DelphesROOT $DELPHES_PATH/cards/$DELPHES_CARD $dir_path_new/$file_name $filein_path || exit $?
 fi
 
-# run ntuplizer
-root -b -q $NTUPLIZER_FILE_PATH'+("'$dir_path_new/$file_name'", "out.root", "JetPUPPI")'
+# prepare ntuplizer: licq base + local patch overlay
+NTUPLIZER_WORKDIR=$WORKDIR/ntuplizer
+mkdir -p $NTUPLIZER_WORKDIR
+cp -f $NTUPLIZER_BASE_PATH/*.h $NTUPLIZER_WORKDIR/
+[ -f "$NTUPLIZER_BASE_PATH/$SCRIPT_NAME" ] && cp -f $NTUPLIZER_BASE_PATH/$SCRIPT_NAME $NTUPLIZER_WORKDIR/
+if [ -d "$LOCAL_NTUPLE_PATCH" ]; then
+    echo "Applying local ntuplizer patch: $LOCAL_NTUPLE_PATCH"
+    if [ -f "$LOCAL_NTUPLE_PATCH/$SCRIPT_NAME" ]; then
+        cp -f "$LOCAL_NTUPLE_PATCH/$SCRIPT_NAME" $NTUPLIZER_WORKDIR/
+    fi
+    for h in "$LOCAL_NTUPLE_PATCH"/*.h; do
+        [ -f "$h" ] && cp -f "$h" $NTUPLIZER_WORKDIR/
+    done
+fi
+if [ ! -f "$NTUPLIZER_WORKDIR/$SCRIPT_NAME" ]; then
+    echo "Missing ntuplizer script: $SCRIPT_NAME"
+    exit 1
+fi
+
+# run ntuplizer from patched workdir so ACLiC picks up local headers
+cd $NTUPLIZER_WORKDIR
+root -b -q $SCRIPT_NAME'+("'$dir_path_new/$file_name'", "out.root", "JetPUPPI")'
 
 mv -f out.root $dir_path_ntuple/${file_name/events_delphes/ntuples}
 # remove workspace

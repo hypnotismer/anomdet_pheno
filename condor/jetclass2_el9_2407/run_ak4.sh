@@ -9,6 +9,10 @@ MACHINE=$6
 
 JOBNUM=$((JOBNUM+JOBBEGIN))
 
+DIR="$( cd "$( dirname "$0" )" && pwd )"
+# Local overlay on top of licq genpacks (only files present here are patched in)
+LOCAL_GENPACK_PATCH="$DIR/../../genpacks"
+
 # basic configuration
 if [[ $MACHINE == "farm" ]]; then
     echo "Farm machine is not supported"
@@ -65,7 +69,15 @@ for ((i=0; i<nbatch; i++)); do
     cd $WORKDIR
     if [ ! -d "proc_base" ]; then
         mkdir proc_base
-        cp -r $GENPACKS_PATH/$PROC/* proc_base/
+        # base from licq (may be absent for brand-new local-only procs)
+        if [ -d "$GENPACKS_PATH/$PROC" ]; then
+            cp -r $GENPACKS_PATH/$PROC/* proc_base/
+        fi
+        # overlay local patch files from this repo
+        if [ -d "$LOCAL_GENPACK_PATCH/$PROC" ]; then
+            echo "Applying local genpack patch: $LOCAL_GENPACK_PATCH/$PROC"
+            cp -rf "$LOCAL_GENPACK_PATCH/$PROC"/* proc_base/
+        fi
         # if genpack does not have a run.sh, use the default
         if [ ! -f "proc_base/run.sh" ]; then
             cp $GENPACKS_PATH/run_genpack_default.sh proc_base/run.sh
